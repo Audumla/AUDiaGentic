@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from audiagentic.foundation.config.settings import resolve_settings_cached
+from audiagentic.components.source_control import forge_api as forge
 from audiagentic.components.source_control import git_api as git
 from audiagentic.foundation.system.process import pids_referencing_path
 
 from . import records
+
+PullRequests = Callable[[Path, str], tuple[forge.PullRequest, ...]]
 
 
 def protected_paths(repo: Path) -> dict[Path, str]:
@@ -29,11 +33,32 @@ def _age_hours(created_at: str | None) -> float | None:
     return round(max(0.0, time.time() - created) / 3600, 1)
 
 
-def list_rows(repo: Path, *, state_root: Path | None = None) -> dict[str, Any]:
+def _commit_age_hours(path: Path, head: str | None) -> float | None:
+    stamp = git.commit_time(path, head) if head else None
+    return None if stamp is None else round(max(0.0, time.time() - stamp) / 3600, 1)
+
+
+def _pull_request(repo: Path, branch: str | None, pull_requests: PullRequests | None) -> dict[str, Any] | None:
+    """The newest same-repository pull request of ``branch``; ``{"state": "unknown"}`` when the forge fails."""
+    if pull_requests is None or not branch:
+        return None
+    try:
+        found = [pr for pr in pull_requests(repo, branch) if not pr.cross_repository and pr.head_branch == branch]
+    except Exception:  # noqa: BLE001 - unknown, never guessed
+        return {"number": None, "state": "unknown"}
+    if not found:
+        return {"number": None, "state": "none"}
+    newest = max(found, key=lambda pr: pr.number)
+    return {"number": newest.number, "state": newest.state, "url": newest.url}
+
+
+def list_rows(repo: Path, *, state_root: Path | None = None,
+              pull_requests: PullRequests | None = None) -> dict[str, Any]:
     """Every worktree of the repository with its facts, plus records that no longer match git.
 
-    ``pr`` stays ``None`` here: pull-request state needs the forge adapter, and
-    an unknown is reported as unknown rather than guessed.
+    ``pr`` is read from the forge only when ``pull_requests`` is given (one call per
+    branch); otherwise it stays ``None``. ``content-on-main`` is the line-level check
+    of ``git_api.content_on_base`` for branches ahead of the default branch.
     """
     entries = git.list_worktrees(repo)
     reconciliation = records.reconcile(entries, records.read_records(repo, state_root=state_root))
@@ -45,6 +70,11 @@ def list_rows(repo: Path, *, state_root: Path | None = None) -> dict[str, Any]:
         ahead_behind = git.ahead_behind(entry.path, base) if base and not entry.bare else None
         tracked, untracked = (0, 0) if entry.bare or entry.prunable else git.changes(entry.path)
         users = None if entry.prunable else pids_referencing_path(entry.path)
+        live = not (entry.bare or entry.prunable)
+        ahead = None if ahead_behind is None else ahead_behind[0]
+        on_main = None
+        if live and base and entry.head and ahead is not None:
+            on_main = True if ahead == 0 else git.content_on_base(repo, entry.head, base)[0]
         rows.append({
             "path": str(entry.path),
             "primary": index == 0,
@@ -64,7 +94,10 @@ def list_rows(repo: Path, *, state_root: Path | None = None) -> dict[str, Any]:
             "age-hours": _age_hours(record.created_at) if record else None,
             "managed": record is not None,
             "processes": users,  # None = this platform cannot tell
-            "pr": None,
+            "last-commit-age-hours": _commit_age_hours(entry.path, entry.head) if live else None,
+            "pushed": git.pushed(repo, entry.branch, entry.head) if live and entry.branch and entry.head else None,
+            "content-on-main": on_main,
+            "pr": _pull_request(repo, entry.branch, pull_requests) if index else None,
         })
     return {
         "repo-id": records.repo_id(repo),

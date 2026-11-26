@@ -58,6 +58,14 @@ def _pr(tip: str, merge: str | None, *, number: int = 7, state: str = "MERGED", 
     return forge.PullRequest(number, state, base, branch, tip, merge, cross, f"https://example.invalid/{number}")
 
 
+def _unship(feature: Path) -> str:
+    """Commit a line main does not have, so the branch holds work not on main; returns the new tip."""
+    (feature / "g.txt").write_text("only on the branch\n")
+    _git(feature, "add", "g.txt")
+    _git(feature, "commit", "-q", "-m", "unshipped")
+    return _git(feature, "rev-parse", "HEAD")
+
+
 def _verdict(repo: Path, feature: Path, prs, *, active=None) -> dict:
     result = eligibility.assess_all(
         repo, active_work=active or (lambda _path: {"requests": [], "sessions": []}),
@@ -87,7 +95,8 @@ def test_squash_merged_clean_worktree_is_eligible(repo, merged) -> None:
     ([_pr("TIP", "TIP")], "merge-commit-not-on-default", False),
 ])
 def test_merge_proof_refuses_unless_unambiguous(repo, merged, prs, code, unknown) -> None:
-    feature, tip, squash = merged
+    feature, _tip, squash = merged
+    tip = _unship(feature)
     prs = [forge.PullRequest(p.number, p.state, p.base, p.head_branch, tip if p.head_sha == "TIP" else p.head_sha,
                              {"SQUASH": squash, "TIP": tip}.get(p.merge_commit or "", p.merge_commit),
                              p.cross_repository, p.url) for p in prs]
@@ -97,7 +106,8 @@ def test_merge_proof_refuses_unless_unambiguous(repo, merged, prs, code, unknown
 
 
 def test_pull_request_from_a_fork_is_not_proof(repo, merged) -> None:
-    feature, tip, squash = merged
+    feature, _tip, squash = merged
+    tip = _unship(feature)
     assert "unmerged" in _codes(_verdict(repo, feature, [_pr(tip, squash, cross=True)]))
 
 
@@ -256,6 +266,52 @@ def test_local_commits_beyond_the_merged_head_still_block(repo, merged) -> None:
 
 
 def test_an_unmerged_pull_request_head_never_proves_containment(repo, merged) -> None:
-    feature, tip, squash = merged
+    feature, _tip, squash = merged
+    tip = _unship(feature)
     row = _verdict(repo, feature, [_pr(_child(feature, tip), None, state="OPEN")])
     assert row["verdict"] == "blocked" and "tip-differs-from-pr" in _codes(row)
+
+
+def test_squash_merged_branch_without_a_pull_request_is_eligible_by_content(repo, merged) -> None:
+    feature, _tip, _squash = merged
+    for prs in ([], [_pr("0" * 39 + "1", None, state="CLOSED")]):
+        row = _verdict(repo, feature, prs)
+        assert row["verdict"] == "eligible", row
+        assert any("content check" in note for note in row["notes"])
+
+
+def test_open_pull_request_is_not_settled_by_content(repo, merged) -> None:
+    feature, tip, squash = merged
+    row = _verdict(repo, feature, [_pr(tip, squash, state="OPEN")])
+    assert row["verdict"] == "blocked" and "pr-open" in _codes(row)
+
+
+def test_content_on_base_reports_uncovered_paths(repo, merged) -> None:
+    feature, tip, _squash = merged
+    assert git.content_on_base(repo, tip, "origin/main") == (True, [])
+    tip = _unship(feature)
+    assert git.content_on_base(repo, tip, "origin/main") == (False, ["g.txt"])
+
+
+def test_content_on_base_counts_a_changed_line_as_uncovered(repo, merged) -> None:
+    feature, _tip, _squash = merged
+    (feature / "f.txt").write_text("f\nextra line\n")
+    _git(feature, "commit", "-qam", "edit")
+    covered, paths = git.content_on_base(repo, _git(feature, "rev-parse", "HEAD"), "origin/main")
+    assert covered is False and paths == ["f.txt"]
+
+
+def test_content_on_base_accepts_a_file_main_deleted_later(repo, merged) -> None:
+    feature, tip, _squash = merged
+    _git(repo, "rm", "-q", "f.txt")
+    _git(repo, "commit", "-q", "-m", "drop f")
+    _git(repo, "push", "-q", "origin", "main")
+    assert git.content_on_base(repo, tip, "origin/main") == (True, [])
+
+
+def test_content_on_base_branch_deletion_must_be_on_main(repo, merged) -> None:
+    feature, _tip, _squash = merged
+    _git(feature, "rm", "-q", "a.txt")
+    _git(feature, "commit", "-q", "-m", "drop a")
+    covered, paths = git.content_on_base(repo, _git(feature, "rev-parse", "HEAD"), "origin/main")
+    assert covered is False and "a.txt" in paths

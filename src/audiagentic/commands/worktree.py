@@ -10,7 +10,7 @@ from pathlib import Path
 from audiagentic.foundation.cli_io import print_error, print_json, print_message
 
 _HELP = """Worktree commands (keyword syntax):
-  audiagentic worktree list [project PATH] [output json]
+  audiagentic worktree list [pr yes] [project PATH] [output json]
   audiagentic worktree start SLUG [item ID] [purpose TEXT] [owner NAME] [project PATH] [output json]
   audiagentic worktree prune [project PATH] [output json]
   audiagentic worktree sync [TARGET] [head TIP12] [dry-run yes] [project PATH] [output json]
@@ -34,9 +34,12 @@ rolled back completely. SLUG is 1-48 lowercase letters, digits or hyphens.
 list shows every git worktree of the repository containing PATH (default: the
 current directory): branch, uncommitted and untracked counts, commits ahead of and
 behind the remote default branch, owner (when recorded), whether a process is using
-it, and whether the project marks it protected. It is read-only. A fact that cannot
-be established is shown as unknown, never guessed. Pull-request state is not shown
-yet (it needs the forge adapter).
+it, whether the project marks it protected, the age of its last commit, whether its
+tip is on the remote (from the local remote-tracking ref, no network), and whether
+its content is already on the default branch (every non-blank line its commits added
+is there, so a squash-merged branch shows as done). `pr yes` also reads each branch's
+newest pull request from the forge (one call per branch). It is read-only. A fact that
+cannot be established is shown as unknown, never guessed.
 
 prune is read-only: it reports, for every worktree, whether it could be finished and
 exactly what blocks it. Work counts as merged only with proof: a pull request on this
@@ -125,12 +128,13 @@ def dispatch_keyword(tokens: list[str]) -> int:
         return _push(tokens[1:])
     if tokens[0] == "sync":
         return _sync(tokens[1:])
-    clauses = _clauses(tokens[1:], {"project", "output"})
-    if clauses is None:
+    clauses = _clauses(tokens[1:], {"project", "output", "pr"})
+    if clauses is None or clauses.get("pr", "yes") != "yes":
         print_error("Invalid worktree list syntax. Run: audiagentic worktree help")
         return 2
 
     from audiagentic.components.project.worktrees.service import list_rows
+    from audiagentic.components.source_control import forge_api
     from audiagentic.foundation.contracts.errors import AudiaGenticError
     from audiagentic.foundation.paths.project import discover_checkout_root
 
@@ -140,7 +144,7 @@ def dispatch_keyword(tokens: list[str]) -> int:
         print_error("Not inside a git repository. Give project PATH or run it inside one.")
         return 2
     try:
-        result = list_rows(repo)
+        result = list_rows(repo, pull_requests=forge_api.pull_requests_for_branch if "pr" in clauses else None)
     except AudiaGenticError as error:
         print_error(f"{error.code}: {error.message}")
         return 1
@@ -458,8 +462,17 @@ def _table(result: dict) -> str:
                     else f"+{row['ahead']}/-{row['behind']} vs base")
         users = "processes unknown" if row["processes"] is None else f"{len(row['processes'])} process(es)"
         owner = (row["owner"] or {}).get("session") or "unowned"
+        age = row.get("last-commit-age-hours")
+        facts = [f"last commit {'?' if age is None else f'{age / 24:.1f}d'} ago",
+                 {True: "pushed", False: "local-only", None: "push unknown"}[row.get("pushed")]]
+        if row.get("content-on-main") and row["ahead"]:
+            facts.append("content on main")
+        pr = row.get("pr")
+        if pr:
+            facts.append(f"PR #{pr['number']} {pr['state']}" if pr.get("number") else f"PR {pr['state']}")
         lines.append(f"{row['path']}  [{row['branch'] or 'detached'}]  {relation}  "
-                     f"{row['changes']} changed, {row['untracked']} untracked  {users}  {owner}"
+                     f"{row['changes']} changed, {row['untracked']} untracked  {users}  {owner}  "
+                     + ", ".join(facts)
                      + (f"  ({', '.join(flags)})" if flags else ""))
     for orphan in result["orphan-records"]:
         lines.append(f"orphan record {orphan['worktree-id']}: {orphan['path']} is no longer a git worktree")
