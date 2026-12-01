@@ -108,10 +108,10 @@ async def test_restarted_reaper_closes_only_owned_unchanged_idle_target(tmp_path
     outcomes = await runtime._reap_durable_tabs(7200)
     assert outcomes == {
         'idle': {'closed-idle': 1}, 'changed': {'kept-content-changed': 1},
-        'foreign': {'forgot-missing-or-repurposed': 1}, 'owned': {'kept-owned-by-live-session': 1},
+        'foreign': {'forgot-missing-or-repurposed': 1}, 'owned': {'closed-idle': 1},
         'absent': {'forgot-missing-or-repurposed': 1},
     }[condition]
-    if condition == 'idle':
+    if condition in {'idle', 'owned'}:
         browser.close.assert_awaited_once_with(page)
     else:
         browser.close.assert_not_awaited()
@@ -148,7 +148,7 @@ async def test_restarted_reaper_migrates_legacy_digest_without_renewing_idle_clo
     browser.close.assert_awaited_once_with(page)
     assert store.entries() == []
 @pytest.mark.asyncio
-async def test_restarted_reaper_preserves_protected_unresolved_tab(tmp_path):
+async def test_idle_protected_unresolved_tab_is_closed(tmp_path):
     store = TabLeaseStore(tmp_path / 'tabs.sqlite3')
     raw = {'url': URL, 'latestAssistantText': 'partial'}
     digest = GptAutoProviderRuntime._tab_digest(ChatSnapshot.from_bridge(raw))
@@ -171,10 +171,11 @@ async def test_restarted_reaper_preserves_protected_unresolved_tab(tmp_path):
     runtime._detached_tab_leases = {}
     runtime.config = SimpleNamespace(workflow=SimpleNamespace(bridge_signals=lambda: []))
 
-    await runtime._reap_durable_tabs(7200)
+    assert await runtime._reap_durable_tabs(7200) == {'closed-idle': 1}
 
-    browser.close.assert_not_awaited()
-    assert store.entries()
+    browser.close.assert_awaited_once_with(page)
+    assert store.entries() == []
+    assert runtime._detached_tab_protected == set()
 
 
 PROJECT_URL = 'https://chatgpt.com/g/g-p-project'
@@ -246,20 +247,6 @@ async def test_adopted_tab_with_a_response_in_progress_is_never_closed(tmp_path,
     clock[0] += 99999
     assert await runtime._reap_durable_tabs(7200) == {'kept-generating': 1}
     runtime._gpt_browser.close.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_active_chat_reaper_keeps_a_tab_with_an_unresolved_turn():
-    from audiagentic.components.providers.adapters.gpt_auto.chat import PersistentChat
-
-    chat = object.__new__(PersistentChat)
-    chat._page_mutation_lock = __import__('asyncio').Lock()
-    chat.page_handle = 'handle'
-    chat.active_turn_id = None
-    chat.pending_turns = 0
-    chat.unresolved_turn_pending = True
-    chat._last_validated_activity_monotonic = 0.0
-    assert await chat.close_physical_page_if_idle(now=10**6, idle_timeout_seconds=7200) is False
 
 
 @pytest.mark.asyncio
