@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.108.1](https://github.com/Audumla/AUDiaGentic/compare/v0.108.0...v0.108.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **gpt-auto:** idle tabs close even when unresolved or session-owned ([#518](https://github.com/Audumla/AUDiaGentic/issues/518)) ([8abc4f3](https://github.com/Audumla/AUDiaGentic/commit/8abc4f3976442d7ee47b488897814d45c6945d6e))
+
 ## [0.108.0](https://github.com/Audumla/AUDiaGentic/compare/v0.107.3...v0.108.0) (2026-11-24)
 
 
