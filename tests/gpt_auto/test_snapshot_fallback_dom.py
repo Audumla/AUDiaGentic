@@ -1497,3 +1497,40 @@ async def test_fallback_nested_block_carrier_is_foreign_and_falls_back_to_synthe
             assert snapshot["latestUserId"] == "fallback-user-0"
         finally:
             await browser.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("block_class", ["block-BQZwFn", "BQZwFn7g", "renamed-9xQ", ""])
+async def test_message_blocks_are_found_whatever_the_wrapper_class_is_called(block_class) -> None:
+    """The wrapper class is a build hash that ChatGPT has already renamed once.
+
+    Blocks are discovered from the "You said:" / "ChatGPT said:" headings they
+    own, so a renamed - or entirely missing - class must not blind the snapshot.
+    """
+    cls = f' class="{block_class}"' if block_class else ""
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            await page.set_content(
+                f"""
+                <main><div data-turn-key="t1"><div data-content-search-turn-key="t1">
+                  <div{cls}><h4 class="sr-only" data-conversation-role="user">You said:</h4>
+                    <div data-user-message-bubble="true" data-chatgpt-search-message-ids="real-user-uuid">prompt</div></div>
+                  <div{cls}><div>working</div></div>
+                  <div{cls}><h4 class="sr-only" data-conversation-role="assistant">ChatGPT said:</h4>
+                    <div data-chatgpt-search-message-ids="real-assistant-uuid real-assistant-uuid">answer</div></div>
+                </div></div></main>
+                """
+            )
+
+            snapshot = await page.evaluate(_SNAPSHOT_FN, [])
+
+            assert snapshot["userCount"] == 1
+            assert snapshot["assistantCount"] == 1
+            assert snapshot["latestUserId"] == "real-user-uuid"
+            assert snapshot["latestAssistantId"] == "real-assistant-uuid"
+            assert snapshot["latestUserText"] == "prompt"
+            assert snapshot["latestAssistantText"] == "answer"
+        finally:
+            await browser.close()
