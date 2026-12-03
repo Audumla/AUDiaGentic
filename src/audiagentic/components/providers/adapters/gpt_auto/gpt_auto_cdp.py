@@ -37,7 +37,7 @@ _EXPAND_USER_PROMPT_FN = r"""({messageId}) => {
     const standard = node.getAttribute('data-message-id') === messageId
       && node.getAttribute('data-message-author-role') === 'user';
     const ids = [...new Set((node.getAttribute('data-chatgpt-search-message-ids') || '').trim().split(/\s+/))];
-    const block = node.closest('.block-BQZwFn');
+    const block = node.closest('[class*="BQZwFn"]');
     const fallback = ids.length === 1 && ids[0] === messageId
       && block && block.querySelector('[data-user-message-bubble="true"]');
     if (!standard && !fallback) continue;
@@ -359,7 +359,7 @@ _SNAPSHOT_FN = r"""
   // outside the message-id extraction so that the live block can be used as
   // the request-owned observation root during that gap.
   let fallbackBlocks = usingFallbackMessages
-    ? Array.from(document.querySelectorAll('.block-BQZwFn'))
+    ? Array.from(document.querySelectorAll('[class*="BQZwFn"]'))
         .map((block, domIndex) => ({
           block,
           domIndex,
@@ -377,13 +377,13 @@ _SNAPSHOT_FN = r"""
         })
         .map(entry => entry.block)
     : [];
-  // Only an h4.sr-only owned by this exact block (not a nested .block-BQZwFn)
+  // Only an h4.sr-only owned by this exact block (not a nested block)
   // may label it -- otherwise an unlabelled outer wrapper around a labelled
   // inner block would silently adopt the inner block's label, turning one
   // semantic message into two messageEntries.
   const fallbackBlockLabel = block => {
     const heading = Array.from(block.querySelectorAll('h4.sr-only'))
-      .find(h => h.closest('.block-BQZwFn') === block);
+      .find(h => h.closest('[class*="BQZwFn"]') === block);
     return String(heading?.innerText || '').trim().toLowerCase();
   };
   // The current renderer keeps the semantic role on a content-search unit
@@ -408,7 +408,7 @@ _SNAPSHOT_FN = r"""
     const carriers = block.hasAttribute('data-chatgpt-search-message-ids')
       ? [block, ...block.querySelectorAll('[data-chatgpt-search-message-ids]')]
       : Array.from(block.querySelectorAll('[data-chatgpt-search-message-ids]'));
-    const owned = carriers.filter(carrier => carrier.closest('.block-BQZwFn') === block);
+    const owned = carriers.filter(carrier => carrier.closest('[class*="BQZwFn"]') === block);
     const ids = new Set();
     for (const carrier of owned) {
       const raw = (carrier.getAttribute('data-chatgpt-search-message-ids') || '').trim();
@@ -496,7 +496,7 @@ _SNAPSHOT_FN = r"""
     : null;
   // The current labelled renderer places the assistant action bar beside the
   // labelled block, inside the encompassing data-turn-key wrapper. Scoping
-  // only to the .block-BQZwFn content misses More actions/Regenerate response
+  // only to the block content misses More actions/Regenerate response
   // and leaves a completed answer looking permanently in-progress.
   const fallbackTurnRoot = block => block
     ? (block.closest('[data-turn-key]') || block.closest('[data-content-search-turn-key]'))
@@ -1030,7 +1030,7 @@ _SNAPSHOT_FN = r"""
       // Document-global alerts have no structural owner. Only claim an owner
       // inside one bounded turn/message wrapper containing exactly one prompt;
       // DOM order alone is not ownership proof.
-      const wrapper = node.closest('[data-turn-key], .agent-turn, .block-BQZwFn, article');
+      const wrapper = node.closest('[data-turn-key], .agent-turn, [class*="BQZwFn"], article');
       if (!wrapper) return null;
       const owners = progressUserEntries.filter(entry => wrapper.contains(entry.el));
       return owners.length === 1 ? owners[0].messageId : null;
@@ -1726,7 +1726,7 @@ _RETRY_CONVERSATION_LOAD_FN = r"""(input = {}) => {
     // match when transcript content could be the source.
     const occurrences = bodyText.split(loadText).length - 1;
     const isTranscriptContainer = node => node.matches(
-      '[data-message-author-role], [data-testid*="conversation-turn"], .block-BQZwFn, article, main'
+      '[data-message-author-role], [data-testid*="conversation-turn"], [class*="BQZwFn"], article, main'
     );
     const conversationButtons = Array.from(document.body.querySelectorAll('button')).filter(
       candidate => {
