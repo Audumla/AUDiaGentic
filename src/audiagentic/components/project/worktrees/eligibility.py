@@ -7,7 +7,10 @@ guessed. A worktree is ``eligible`` only when no blocker of either kind remains.
 Merged work is proven by a pull request on this repository whose head equals the
 local tip, whose state is MERGED into the default branch, and whose merge commit
 is reachable from the fetched default branch (a squash merge leaves the branch
-tip unreachable, so reachability of the tip proves nothing).
+tip unreachable, so reachability of the tip proves nothing). Without such a pull
+request (none, closed, or a tip it does not hold), the work counts as merged when
+``git_api.content_on_base`` shows every change on the branch is already on the
+default branch.
 """
 from __future__ import annotations
 
@@ -25,6 +28,10 @@ from . import records, service
 
 #: Caches git ignores that are safe to lose with the worktree.
 DISPOSABLE_CACHES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
+
+#: Merge-proof blockers that a content-on-main proof settles. An open pull request is
+#: still live work, and an unknown forge or base stays unknown.
+CONTENT_PROOF_REPLACES = frozenset({"unmerged", "tip-differs-from-pr", "pr-closed"})
 
 ActiveWork = Callable[[Path], dict[str, list[str]]]
 PullRequests = Callable[[Path, str], tuple[forge.PullRequest, ...]]
@@ -213,6 +220,13 @@ def assess_one(repo: Path, entry: git.WorktreeEntry, *, primary: bool, protected
         blockers.append(Blocker("active-work-unreadable", f"gateway records could not be read ({getattr(error, 'code', type(error).__name__)})", True))
 
     proof, pr = ([], None) if entry.branch is None else _merge_proof(repo, entry, base, pull_requests)
+    if proof and base and entry.head and all(b.code in CONTENT_PROOF_REPLACES for b in proof):
+        covered, _ = git.content_on_base(repo, entry.head, base)
+        if covered:
+            # Squash merges and work shipped from other branches leave the tip unmerged by
+            # ancestry and by pull request; the content check proves nothing would be lost.
+            proof, pr = [], None
+            notes.append(f"every change on this branch is already on {base} (content check)")
     blockers.extend(proof)
     return Assessment(entry.path, entry.branch, entry.head, _verdict(blockers), tuple(blockers), tuple(notes), pr)
 

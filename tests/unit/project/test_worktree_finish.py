@@ -90,6 +90,9 @@ def test_finish_preserves_then_removes_and_cleans_up(repo, merged, state) -> Non
 
 def test_finish_refuses_unmerged_and_leaves_everything_in_place(repo, merged, state) -> None:
     feature, tip, _pr = merged
+    (feature / "only-here.txt").write_text("work not on main\n")
+    _git(feature, "add", "only-here.txt")
+    _git(feature, "commit", "-q", "-m", "unshipped")
     with pytest.raises(AudiaGenticError) as raised:
         finisher.finish(repo, str(feature), active_work=IDLE, pull_requests=lambda _r, _b: (), state_root=state)
     assert raised.value.code == "CON-WTFIN-002"
@@ -459,3 +462,10 @@ def test_the_mcp_resolver_refuses_the_worktree_while_finish_runs_with_a_separate
     finisher.finish(repo, str(feature), active_work=active_work, pull_requests=lambda _r, _b: (pr,), state_root=state)
     assert seen and set(seen) == {"CFG-MCPWT-006"}
     assert not (state / "worktrees" / "draining").exists()  # the fence never lives in the finish state root
+
+
+def test_finish_removes_squash_merged_work_without_a_pull_request(repo, merged, state) -> None:
+    feature, _tip, _pr = merged
+    result = finisher.finish(repo, str(feature), active_work=IDLE, pull_requests=lambda _r, _b: (), state_root=state)
+    assert not feature.exists() and not git.branch_exists(repo, "me/feature")
+    assert result["pr"] is None and not result["abandoned"]

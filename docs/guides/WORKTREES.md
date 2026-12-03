@@ -7,7 +7,7 @@ repository; the pull-request proof needs the `gh` CLI signed in to GitHub.
 
 ```
 audiagentic worktree start SLUG [item ID] [purpose TEXT] [owner NAME] [project PATH]
-audiagentic worktree list   [project PATH] [output json]
+audiagentic worktree list   [pr yes] [project PATH] [output json]
 audiagentic worktree prune  [project PATH] [output json]
 audiagentic worktree sync   [TARGET] [head TIP12] [dry-run yes] [project PATH] [output json]
 audiagentic worktree push   [TARGET] [head TIP12] [dry-run yes] [project PATH] [output json]
@@ -119,6 +119,14 @@ proves nothing. A worktree is merged only when all of this holds:
 - its state is `MERGED` and it merged into the default branch,
 - its merge commit is in the local default branch (`finish` fetches first; `prune` does not,
   so it reports `merge-commit-not-fetched` when the local copy is stale).
+
+Work shipped some other way (squashed from another branch, a closed pull request, no pull
+request at all) also counts as merged when its content is on the default branch: for every
+path the branch changed since it left the default branch, the file is identical there, every
+non-blank line the branch added is there, the branch's deletion is there too, or the default
+branch deleted the file later. Binary changes need an identical file. This settles
+`unmerged`, `tip-differs-from-pr` and `pr-closed`, never an open pull request. `worktree list`
+shows the same check as `content on main`.
 
 Anything else is `blocked`; anything the tools cannot find out (the forge is unreachable,
 `/proc` is unavailable, the gateway's records are unreadable, two pull requests share the

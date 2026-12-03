@@ -134,7 +134,9 @@ def test_list_rows_report_state_ownership_and_protection(repo: Path, tmp_path: P
     assert task["branch"] == "feature" and task["changes"] == 1 and task["managed"]
     assert task["owner"] == {"session": "s1"} and task["plan-item"] == "DW01"
     assert (task["ahead"], task["behind"]) == (0, 0)
-    assert task["pr"] is None  # unknown until the forge adapter exists
+    assert task["pr"] is None  # the forge is read only when asked (`pr yes`)
+    assert task["content-on-main"] is True and task["pushed"] is False
+    assert task["last-commit-age-hours"] is not None
     assert result["orphan-records"] == []
 
 
@@ -186,3 +188,24 @@ def test_command_grammar_and_output(repo: Path, capsys, monkeypatch) -> None:
     assert payload["worktrees"][0]["branch"] == "main"
     assert worktree_command.dispatch_keyword(["list", "project", str(repo)]) == 0
     assert str(repo) in capsys.readouterr().out
+
+
+def test_list_rows_report_unshipped_content_push_state_and_pull_requests(repo: Path) -> None:
+    from audiagentic.components.source_control import forge_api as forge
+
+    feature = _add_worktree(repo, "feature", branch="feature")
+    (feature / "b.txt").write_text("only here\n")
+    _git(feature, "add", "b.txt")
+    _git(feature, "commit", "-q", "-m", "two")
+    _git(feature, "push", "-q", "origin", "feature")
+    found = (forge.PullRequest(3, "CLOSED", "main", "feature", "x", None, False, "u3"),
+             forge.PullRequest(5, "OPEN", "main", "feature", "y", None, False, "u5"))
+    _primary, task = service.list_rows(repo, pull_requests=lambda _r, _b: found)["worktrees"]
+    assert task["content-on-main"] is False and task["pushed"] is True
+    assert task["pr"] == {"number": 5, "state": "OPEN", "url": "u5"}
+
+    def broken(_r, _b):
+        raise RuntimeError("gh down")
+
+    _primary, task = service.list_rows(repo, pull_requests=broken)["worktrees"]
+    assert task["pr"] == {"number": None, "state": "unknown"}
