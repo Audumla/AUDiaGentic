@@ -13,9 +13,11 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from audiagentic.foundation.contracts.errors import AudiaGenticError
 
 NonEmptyString = Annotated[str, Field(min_length=1)]
-ItemState = Literal["pending", "in_progress", "completed", "superseded", "deprecated"]
+ItemState = Literal[
+    "pending", "in_progress", "deferred", "completed", "superseded", "deprecated"
+]
 ItemStateFilter = Literal[
-    "active", "pending", "in_progress", "completed", "superseded", "deprecated", "all"
+    "active", "pending", "in_progress", "deferred", "completed", "superseded", "deprecated", "all"
 ]
 ReviewState = Literal["created", "considered", "closed"]
 ReviewStateFilter = Literal["open", "created", "considered", "closed", "all"]

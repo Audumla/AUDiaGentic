@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from audiagentic.components.planning.autorepair import repair_duplicate_ids
 from audiagentic.components.planning.items import (
     create_item,
     delete_item,
@@ -21,6 +22,7 @@ from audiagentic.components.planning.items import (
     set_state,
     update_item,
 )
+from audiagentic.components.planning.move import move_item, repair_review_plans
 from audiagentic.components.planning.repair import rekey_duplicate_active_item
 from audiagentic.components.planning.reviews import (
     create_review,
@@ -50,6 +52,9 @@ __all__ = [
     "update_item",
     "delete_item",
     "rekey_duplicate_active_item",
+    "move_item",
+    "repair_duplicate_ids",
+    "repair_review_plans",
     # reviews
     "create_review",
     "list_reviews",
@@ -142,8 +147,8 @@ def planning_status(project_root: Path) -> ComponentStatusPayload:
 
     active = active_implementation_id(project_root)
     details: dict[str, Any] = {
-        "pending_items": len(list_items(project_root, state="active")),
-        "completed_items": len(list_items(project_root, state="completed")),
+        "pending_items": len(list_items(project_root, state="active", skipped=[])),
+        "completed_items": len(list_items(project_root, state="completed", skipped=[])),
     }
     if not active:
         return ComponentStatusPayload(

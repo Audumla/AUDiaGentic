@@ -19,6 +19,10 @@ _TITLE_RE = re.compile(r"^# (.+)$", re.MULTILINE)
 _MD = MarkdownIt()
 
 
+# The C loader parses the same safe subset about ten times faster, when libyaml is present.
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """Split a markdown document into (frontmatter dict, body).
 
@@ -30,7 +34,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     end = text.find("\n---", 3)
     if end == -1:
         return {}, text
-    fm: dict[str, Any] = yaml.safe_load(text[3:end].strip()) or {}
+    fm: dict[str, Any] = yaml.load(text[3:end].strip(), Loader=_SAFE_LOADER) or {}
     body = text[end + 4 :].lstrip("\n")
     return fm, body
 
