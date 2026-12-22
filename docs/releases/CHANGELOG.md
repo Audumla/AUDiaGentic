@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.109.0](https://github.com/Audumla/AUDiaGentic/compare/v0.108.3...v0.109.0) (2026-12-22)
+
+
+### Features
+
+* **worktrees:** content-on-main proof and richer worktree list ([#519](https://github.com/Audumla/AUDiaGentic/issues/519)) ([796fef6](https://github.com/Audumla/AUDiaGentic/commit/796fef64b05a658e7ff31b3ff6ead83db885f35f))
+
 ## [0.108.3](https://github.com/Audumla/AUDiaGentic/compare/v0.108.2...v0.108.3) (2026-12-22)
 
 
