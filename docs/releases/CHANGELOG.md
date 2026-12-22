@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.108.3](https://github.com/Audumla/AUDiaGentic/compare/v0.108.2...v0.108.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gpt-auto:** discover message blocks from their headings, not a hashed class ([#521](https://github.com/Audumla/AUDiaGentic/issues/521)) ([034be9e](https://github.com/Audumla/AUDiaGentic/commit/034be9e313de3c7174384a5255cef632f2d0db14))
+
 ## [0.108.2](https://github.com/Audumla/AUDiaGentic/compare/v0.108.1...v0.108.2) (2026-12-22)
 
 
