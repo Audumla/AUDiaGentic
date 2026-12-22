@@ -193,8 +193,13 @@ def list_reviews(
     plan: str | None = None,
     review_of: str | None = None,
     id_prefix: str | None = None,
+    skipped: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """List reviews, optionally filtered by state, plan, parent item, or ID prefix.
+
+    ``skipped``: when a list is given, a review whose metadata does not match its
+    canonical path is added to it (path, reason, repair hint) and the listing carries
+    on; without it the first such review raises.
 
     state: 'created'/'considered'/'open' → active; 'closed' → completed; None → all.
     plan: exact directory name like 'code-cleanup' (omit for all plans).
@@ -242,8 +247,14 @@ def list_reviews(
             if not fm:
                 continue
             review_id = fm.get("id", path.stem)
-            item_store.validate_record_path(path, fm, "review")
-            _validate_review_path_metadata(path, fm)
+            try:
+                item_store.validate_record_path(path, fm, "review")
+                _validate_review_path_metadata(path, fm)
+            except AudiaGenticError as exc:
+                if skipped is None:
+                    raise
+                skipped.append(item_store.skipped_record(project_root, path, exc))
+                continue
             persisted_state = fm.get("state", "created")
             if state not in (None, "all", "open") and persisted_state != state:
                 continue
@@ -298,7 +309,8 @@ def list_reviews_page(
         )
     effective_state = state if state is not None else "open"
     query_state = None if effective_state == "all" else effective_state
-    reviews = list_reviews(project_root, query_state, plan, review_of, id_prefix)
+    skipped: list[dict[str, Any]] = []
+    reviews = list_reviews(project_root, query_state, plan, review_of, id_prefix, skipped)
     total = len(reviews)
     page = reviews[offset : offset + limit] if limit else reviews[offset:]
     result: dict[str, Any] = {
@@ -309,12 +321,14 @@ def list_reviews_page(
         "limit": limit,
         "has_more": offset + len(page) < total,
     }
+    if skipped:
+        result["skipped_records"] = skipped
 
     # If id_prefix was provided and no reviews matched, check if matching
     # reviews exist in other state buckets so callers aren't left thinking
     # the review doesn't exist at all.
     if id_prefix and not reviews:
-        overflow = list_reviews(project_root, None, plan, review_of, id_prefix)
+        overflow = list_reviews(project_root, None, plan, review_of, id_prefix, [])
         if overflow:
             result["overflow_items"] = overflow
             states = {it["state"] for it in overflow}
