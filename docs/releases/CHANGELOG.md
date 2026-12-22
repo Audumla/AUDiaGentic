@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.108.2](https://github.com/Audumla/AUDiaGentic/compare/v0.108.1...v0.108.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **planning:** deferred state, skip bad records, renumber duplicate IDs, move items, faster reads ([#522](https://github.com/Audumla/AUDiaGentic/issues/522)) ([f2d7a66](https://github.com/Audumla/AUDiaGentic/commit/f2d7a664ce6a879aa159454393004a1f24fdc411))
+
 ## [0.108.1](https://github.com/Audumla/AUDiaGentic/compare/v0.108.0...v0.108.1) (2026-12-01)
 
 
