@@ -108,6 +108,19 @@ events use a durable outbox with at-least-once delivery; consumers must be idemp
 Recording a ledger event never edits a plan file: the ledger derives a plan item's events from each event's
 `plan-item-ids` (`get_plan_item_events`).
 
+## Repair and merge tools
+
+- Listings (`plan_list_items`, `plan_list_groups`, `plan_list_reviews`) do not fail on a file that
+  is not a valid record: they return it in `skipped_records` with its path and reason.
+- `plan_repair_review_plans` re-labels reviews whose `plan` differs from the plan folder they sit in
+  (report only unless `apply=true`).
+- `plan_move_item` moves an item and its reviews to another plan, keeping every ID; it refuses when
+  the target already holds one of them. Use it to merge plans.
+- Duplicate IDs (two branches allocating the same number) are renumbered automatically on the next
+  planning tool call. A completed record, then the older one, keeps the ID; listings report the
+  change in `renumbered_ids`, and a call naming a renumbered ID is refused so the caller can check
+  which record it meant.
+
 ## Implementations
 
 Declared in `config/components/planning/`. The `planning-local-docs` implementation stores

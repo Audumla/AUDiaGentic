@@ -153,8 +153,13 @@ def list_items(
     state: str | None = None,
     plan: str | None = None,
     id_prefix: str | None = None,
+    skipped: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """List plan items, optionally filtered by state, plan name, or ID prefix.
+
+    ``skipped``: when a list is given, a file that is not a valid current-schema item
+    (an auxiliary note with front matter, say) is added to it with its path and reason
+    and the listing carries on; without it the first such file raises.
 
     state: 'active'/'pending'/'in_progress' → active folder; 'completed'/'superseded'/'deprecated' → completed folder; None → all.
     plan: exact directory name like 'code-cleanup' (omit for all plans).
@@ -199,7 +204,13 @@ def list_items(
             fm, body = parse_frontmatter(path.read_text(encoding="utf-8"))
             if not fm:
                 continue
-            item_store.validate_record_path(path, fm, "item")
+            try:
+                item_store.validate_record_path(path, fm, "item")
+            except AudiaGenticError as exc:
+                if skipped is None:
+                    raise
+                skipped.append(item_store.skipped_record(project_root, path, exc))
+                continue
             item_id = fm.get("id", path.stem)
             persisted_state = fm.get("state", "pending")
             if state not in (None, "all", "active") and persisted_state != state:
@@ -259,7 +270,8 @@ def list_items_page(
         )
     effective_state = state if state is not None else "active"
     query_state = None if effective_state == "all" else effective_state
-    items = list_items(project_root, query_state, plan, id_prefix)
+    skipped: list[dict[str, Any]] = []
+    items = list_items(project_root, query_state, plan, id_prefix, skipped)
     total = len(items)
     page = items[offset : offset + limit] if limit else items[offset:]
     result: dict[str, Any] = {
@@ -270,12 +282,14 @@ def list_items_page(
         "limit": limit,
         "has_more": offset + len(page) < total,
     }
+    if skipped:
+        result["skipped_records"] = skipped
 
     # If id_prefix was provided and no items matched, check if matching items
     # exist in other state buckets so callers aren't left thinking the item
     # doesn't exist at all.
     if id_prefix and not items:
-        overflow = list_items(project_root, None, plan, id_prefix)
+        overflow = list_items(project_root, None, plan, id_prefix, [])
         if overflow:
             result["overflow_items"] = overflow
             states = {it["state"] for it in overflow}
@@ -293,9 +307,13 @@ def list_items_grouped(
     project_root: Path,
     state: str | None = None,
     plan: str | None = None,
+    skipped: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """List all matching plan groups; MCP callers apply bounded pagination."""
-    items = list_items(project_root, state, plan)
+    """List all matching plan groups; MCP callers apply bounded pagination.
+
+    ``skipped`` collects files that are not valid items (see :func:`list_items`).
+    """
+    items = list_items(project_root, state, plan, None, skipped)
 
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in items:

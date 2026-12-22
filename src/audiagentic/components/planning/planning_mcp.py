@@ -28,11 +28,42 @@ from audiagentic.foundation.mcp.component_server import (
 mcp = mcp_server(__name__)
 
 
+def _repaired(*ids: str) -> tuple[Any, dict[str, list]]:
+    """Return the project root after renumbering any duplicate IDs.
+
+    A call that names a renumbered ID is refused: the caller may have meant
+    either record and has to say which.
+    """
+    root = project_root_from_env()
+    report = planning_api.repair_duplicate_ids(root)
+    hit = [r for r in report["renamed"] if r["old_id"] in ids]
+    if hit:
+        from audiagentic.foundation.contracts.errors import AudiaGenticError
+
+        raise AudiaGenticError(
+            code="VAL-PLN-042",
+            kind="validation",
+            message="a duplicate ID was just renumbered; check which record you meant and retry: "
+            + "; ".join(f"{r['old_id']} -> {r['new_id']} ({r['path']})" for r in hit),
+            details={"renamed": hit},
+        )
+    return root, report
+
+
+def _with_repairs(result: dict[str, Any], report: dict[str, list]) -> dict[str, Any]:
+    extra = {}
+    if report["renamed"]:
+        extra["renumbered_ids"] = report["renamed"]
+    if report["unresolved"]:
+        extra["unresolved_duplicates"] = report["unresolved"]
+    return {**result, **extra}
+
+
 @mcp.tool()
 @tool_boundary
 def plan_create_item(item: PlanItemCreate) -> dict[str, Any]:
     """Create a plan item; custom sections are preserved."""
-    return planning_api.create_item(project_root_from_env(), model_mapping(ensure_model(item, PlanItemCreate)))
+    return planning_api.create_item(_repaired()[0], model_mapping(ensure_model(item, PlanItemCreate)))
 
 
 @mcp.tool()
@@ -44,16 +75,19 @@ def plan_list_groups(
     offset: Offset = 0,
 ) -> dict[str, Any]:
     """List plan groups with bounded pagination."""
-    groups = planning_api.list_items_grouped(project_root_from_env(), state, plan)
+    root, repairs = _repaired()
+    skipped: list[dict[str, Any]] = []
+    groups = planning_api.list_items_grouped(root, state, plan, skipped)
     page = groups[offset : offset + limit]
-    return {
+    return _with_repairs({
+        **({"skipped_records": skipped} if skipped else {}),
         "groups": page,
         "total": len(groups),
         "returned": len(page),
         "offset": offset,
         "limit": limit,
         "has_more": offset + limit < len(groups),
-    }
+    }, repairs)
 
 
 @mcp.tool()
@@ -78,8 +112,9 @@ def plan_list_items(
                 " to filter by ID prefix."
             ),
         )
-    return planning_api.list_items_page(
-        project_root_from_env(), state, plan, id_prefix, limit, offset
+    root, repairs = _repaired()
+    return _with_repairs(
+        planning_api.list_items_page(root, state, plan, id_prefix, limit, offset), repairs
     )
 
 
@@ -87,14 +122,14 @@ def plan_list_items(
 @tool_boundary
 def plan_get_item(item_id: str, include_history: bool = False) -> dict[str, Any]:
     """Read one plan item; omit change history unless explicitly requested."""
-    return planning_api.get_item(project_root_from_env(), item_id, include_history)
+    return planning_api.get_item(_repaired(item_id)[0], item_id, include_history)
 
 
 @mcp.tool()
 @tool_boundary
 def plan_set_state(item_id: str, new_state: ItemState) -> dict[str, Any]:
     """Transition a plan item to a validated lifecycle state."""
-    return planning_api.set_state(project_root_from_env(), item_id, new_state)
+    return planning_api.set_state(_repaired(item_id)[0], item_id, new_state)
 
 
 @mcp.tool()
@@ -104,7 +139,7 @@ def plan_update_item(
 ) -> dict[str, Any]:
     """Update editable item fields; use ``append`` for additive sections."""
     return planning_api.update_item(
-        project_root_from_env(), item_id, model_mapping(ensure_model(updates, PlanItemUpdates)), append
+        _repaired(item_id)[0], item_id, model_mapping(ensure_model(updates, PlanItemUpdates)), append
     )
 
 
@@ -112,7 +147,7 @@ def plan_update_item(
 @tool_boundary
 def plan_delete_item(item_id: str) -> dict[str, Any]:
     """Delete one plan item."""
-    return planning_api.delete_item(project_root_from_env(), item_id)
+    return planning_api.delete_item(_repaired(item_id)[0], item_id)
 
 
 @mcp.tool()
@@ -132,6 +167,27 @@ def plan_rekey_duplicate_active_item(
 
 @mcp.tool()
 @tool_boundary
+def plan_move_item(item_id: str, to_plan: str) -> dict[str, Any]:
+    """Move an item and its reviews to another plan, keeping every ID.
+
+    Refuses when the target plan already holds the item or any of its reviews.
+    """
+    return planning_api.move_item(_repaired(item_id)[0], item_id, to_plan)
+
+
+@mcp.tool()
+@tool_boundary
+def plan_repair_review_plans(plan: str | None = None, apply: bool = False) -> dict[str, Any]:
+    """Re-label reviews whose ``plan`` disagrees with their plan folder.
+
+    Reports what would change; pass ``apply=True`` to write it. Reviews whose ID
+    or ``review-of`` does not match their path are listed, never changed.
+    """
+    return planning_api.repair_review_plans(project_root_from_env(), plan, apply)
+
+
+@mcp.tool()
+@tool_boundary
 def plan_list_standards() -> list:
     """List configured planning standards."""
     return planning_api.list_standards(project_root_from_env())
@@ -147,7 +203,7 @@ def plan_list_standards() -> list:
 def plan_create_review(review: PlanReviewCreate) -> dict[str, Any]:
     """Create a review linked to an existing plan item."""
     return planning_api.create_review(
-        project_root_from_env(), model_mapping(ensure_model(review, PlanReviewCreate))
+        _repaired()[0], model_mapping(ensure_model(review, PlanReviewCreate))
     )
 
 
@@ -162,8 +218,10 @@ def plan_list_reviews(
     offset: Offset = 0,
 ) -> dict[str, Any]:
     """List filtered reviews with bounded pagination."""
-    return planning_api.list_reviews_page(
-        project_root_from_env(), state, plan, review_of, id_prefix, limit, offset
+    root, repairs = _repaired()
+    return _with_repairs(
+        planning_api.list_reviews_page(root, state, plan, review_of, id_prefix, limit, offset),
+        repairs,
     )
 
 
@@ -171,14 +229,14 @@ def plan_list_reviews(
 @tool_boundary
 def plan_get_review(review_id: str) -> dict[str, Any]:
     """Read one review."""
-    return planning_api.get_review(project_root_from_env(), review_id)
+    return planning_api.get_review(_repaired(review_id)[0], review_id)
 
 
 @mcp.tool()
 @tool_boundary
 def plan_set_review_state(review_id: str, new_state: ReviewState) -> dict[str, Any]:
     """Transition a review to a validated lifecycle state."""
-    return planning_api.set_review_state(project_root_from_env(), review_id, new_state)
+    return planning_api.set_review_state(_repaired(review_id)[0], review_id, new_state)
 
 
 @mcp.tool()
@@ -186,7 +244,7 @@ def plan_set_review_state(review_id: str, new_state: ReviewState) -> dict[str, A
 def plan_update_review(review_id: str, updates: PlanReviewUpdates) -> dict[str, Any]:
     """Update review content without changing identity or state."""
     return planning_api.update_review(
-        project_root_from_env(), review_id, model_mapping(ensure_model(updates, PlanReviewUpdates))
+        _repaired(review_id)[0], review_id, model_mapping(ensure_model(updates, PlanReviewUpdates))
     )
 
 
@@ -194,7 +252,7 @@ def plan_update_review(review_id: str, updates: PlanReviewUpdates) -> dict[str, 
 @tool_boundary
 def plan_delete_review(review_id: str) -> dict[str, Any]:
     """Delete one review."""
-    return planning_api.delete_review(project_root_from_env(), review_id)
+    return planning_api.delete_review(_repaired(review_id)[0], review_id)
 
 
 def main() -> None:

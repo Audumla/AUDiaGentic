@@ -15,6 +15,7 @@ from audiagentic.components.planning.identity import (
 from audiagentic.foundation.workflow.frontmatter import parse_frontmatter
 
 _REVIEW_LINK_RE = re.compile(r"(?<![A-Za-z0-9])RV\d+(?![A-Za-z0-9])")
+_BARE_LINK_RE = re.compile(r"(?m)^\s*[-+*]\s+(RV\d+)\s*$")
 
 
 def _looks_like_frontmatter(path: Path) -> bool:
@@ -93,6 +94,10 @@ def review_links(body: str) -> list[str]:
         remainder = body[match.end() :]
         next_heading = re.search(r"^##\s+", remainder, re.MULTILINE)
         body = remainder[: next_heading.start()] if next_heading else remainder
+    else:
+        # Without a Reviews section only a bare list entry is a link; an ID quoted in
+        # prose or a table is a mention and must not claim the review.
+        body = "\n".join(_BARE_LINK_RE.findall(body))
     seen: set[str] = set()
     result: list[str] = []
     for review_id in _REVIEW_LINK_RE.findall(body):

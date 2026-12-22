@@ -400,7 +400,22 @@ def validate_record_path(path: Path, fm: dict[str, Any], kind: str) -> None:
             or path.parent.parent.name != "reviews"
             or path.parent.parent.parent.name != plan
         ):
-            raise PlanningIntegrityError("review metadata does not match its canonical path")
+            folder_plan = path.parent.parent.parent.name
+            raise PlanningIntegrityError(
+                f"review metadata does not match its canonical path: {path.name} declares "
+                f"plan {plan!r} but sits under plan folder {folder_plan!r}",
+                details={
+                    "record_type": "review",
+                    "id": record_id,
+                    "declared_plan": plan,
+                    "folder_plan": folder_plan,
+                    "actual_path": str(path),
+                    "repair": {
+                        "tool": "plan_repair_review_plans",
+                        "arguments": {"plan": folder_plan, "apply": True},
+                    },
+                },
+            )
         state = fm.get("state", initial_state("review"))
         if state not in (
             _get_state_set("review", "active") | _get_state_set("review", "terminal")
@@ -427,6 +442,23 @@ def validate_record_path(path: Path, fm: dict[str, Any], kind: str) -> None:
     raise AudiaGenticError(
         code="VAL-PLN-035", kind="validation", message=f"unknown planning record kind: {kind}"
     )
+
+
+def skipped_record(project_root: Path, path: Path, exc: Exception) -> dict[str, Any]:
+    """Describe a file a listing skipped, naming its path and why, for the caller's report."""
+    try:
+        shown = str(path.relative_to(project_root))
+    except ValueError:
+        shown = str(path)
+    entry: dict[str, Any] = {
+        "path": shown,
+        "code": getattr(exc, "code", "") or type(exc).__name__,
+        "reason": str(getattr(exc, "message", "") or exc),
+    }
+    details = getattr(exc, "details", None)
+    if isinstance(details, dict) and details.get("repair"):
+        entry["repair"] = details["repair"]
+    return entry
 
 
 def parse_item_sections(body: str) -> dict[str, str]:
@@ -610,8 +642,13 @@ def find_item(project_root: Path, item_id: str, *, allow_placement_repair: bool 
             continue
         pattern = "*/reviews/*/*.md" if item_id.startswith("RV") else "*/*.md"
         for path in directory.glob(pattern):
+            text = path.read_text(encoding="utf-8")
+            # Parse only files that could be this record: named for it, or naming it
+            # in their front matter (a misfiled copy, which must still be reported).
+            if path.stem != item_id and item_id not in text[: text.find("\n---", 3) + 1]:
+                continue
             planning_paths.assert_contained(directory, path)
-            frontmatter, _body = parse_frontmatter(path.read_text(encoding="utf-8"))
+            frontmatter, _body = parse_frontmatter(text)
             if not frontmatter:
                 continue
             kind = "review" if item_id.startswith("RV") else "item"
