@@ -21,6 +21,8 @@ Workflow file schema::
 
 from __future__ import annotations
 
+import copy
+import functools
 from pathlib import Path
 from typing import Any
 
@@ -31,12 +33,19 @@ from audiagentic.foundation.contracts.errors import make_error
 from .transition_engine import TransitionConfig, TransitionEngine
 
 
+@functools.lru_cache(maxsize=32)
+def _parse_workflow_file(path: str, mtime_ns: int, size: int) -> dict[str, Any]:
+    """Parse a workflow file once per version of it: record scans ask thousands of times."""
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+
+
 def load_workflow(path: str | Path, kind: str, name: str | None = None) -> dict[str, Any]:
     """Load a single workflow definition (values/transitions/state-sets/initial).
 
     Raises VAL-WKFL-001/002 if the kind or named workflow is not present.
     """
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    stat = Path(path).stat()
+    data = _parse_workflow_file(str(path), stat.st_mtime_ns, stat.st_size)
     spec = (data.get("kinds") or {}).get(kind)
     if spec is None:
         raise make_error(
@@ -53,7 +62,7 @@ def load_workflow(path: str | Path, kind: str, name: str | None = None) -> dict[
             message=f"workflow not defined: {kind}/{wf_name}",
             details={"workflow-kind": kind, "workflow": wf_name},
         )
-    return workflow
+    return copy.deepcopy(workflow)
 
 
 def is_known_state(workflow: dict[str, Any], state: str) -> bool:

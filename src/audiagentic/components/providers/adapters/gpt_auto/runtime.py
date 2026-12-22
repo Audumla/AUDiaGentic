@@ -957,14 +957,9 @@ class GptAutoProviderRuntime:
                 store.forget(target)
                 note("forgot-missing-or-repurposed")
                 continue
-            if page.handle in getattr(self, "_detached_tab_protected", set()):
-                # The logical session is detached but its provider turn is
-                # unresolved; preserve the tab for dashboard recovery.
-                note("kept-protected-unresolved")
-                continue
-            if page.handle in self._page_owners:
-                note("kept-owned-by-live-session")
-                continue
+            # Neither an unresolved turn nor an in-memory session owning the
+            # page keeps a tab open: only a generating page or recent activity
+            # does. A later request reopens the conversation if the tab is gone.
             self._detached_tab_closing.add(page.handle)
             try:
                 # Every CDP step is bounded: one unresponsive tab must not
@@ -1006,6 +1001,8 @@ class GptAutoProviderRuntime:
                 await asyncio.wait_for(self.gpt_browser.close(current), _TAB_STEP_TIMEOUT_SECONDS)
                 store.forget(target)
                 self._detached_tab_leases.pop(page.handle, None)
+                getattr(self, "_detached_tab_protected", set()).discard(page.handle)
+                self._page_owners.pop(page.handle, None)
                 self._tab_lease_cache.pop(target, None)
                 note("closed-idle")
             except Exception:

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.108.2](https://github.com/Audumla/AUDiaGentic/compare/v0.108.1...v0.108.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **planning:** deferred state, skip bad records, renumber duplicate IDs, move items, faster reads ([#522](https://github.com/Audumla/AUDiaGentic/issues/522)) ([f2d7a66](https://github.com/Audumla/AUDiaGentic/commit/f2d7a664ce6a879aa159454393004a1f24fdc411))
+
+## [0.108.1](https://github.com/Audumla/AUDiaGentic/compare/v0.108.0...v0.108.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **gpt-auto:** idle tabs close even when unresolved or session-owned ([#518](https://github.com/Audumla/AUDiaGentic/issues/518)) ([8abc4f3](https://github.com/Audumla/AUDiaGentic/commit/8abc4f3976442d7ee47b488897814d45c6945d6e))
+
 ## [0.108.0](https://github.com/Audumla/AUDiaGentic/compare/v0.107.3...v0.108.0) (2026-11-24)
 
 

@@ -30,6 +30,59 @@ def _selection_project_id(selection: object, expected_project_id: str | None) ->
 
 logger = logging.getLogger(__name__)
 
+# ChatGPT's message-block wrapper has no semantic marker of its own: its class is a build hash that has already
+# changed once (block-BQZwFn -> BQZwFn7g) and silently blinded every snapshot. The block is therefore discovered
+# on each snapshot from what the renderer does keep: the "You said:" / "ChatGPT said:" heading that every labelled
+# block owns. The wrapper is the heading's parent; the selector is built from the class tokens all such parents
+# share, taking the most specific token set (fewest matches) that stays inside <main>. A candidate must also contain every content-search unit. If no class qualifies, the last known hashed
+# class is tried, and failing that the labelled blocks are tagged with an attribute.
+_BLOCK_SELECTOR_JS = r"""
+  const blockSel = (() => {
+    const esc = token => (window.CSS && CSS.escape) ? CSS.escape(token) : token.replace(/[^\w-]/g, '\\$&');
+    const said = /^(you|chatgpt) said:?$/i;
+    const parents = [...new Set(
+      Array.from(document.querySelectorAll('h4[data-conversation-role], h4.sr-only, h4'))
+        .filter(heading => said.test(String(heading.textContent || '').trim()))
+        .map(heading => heading.parentElement)
+        .filter(Boolean)
+    )];
+    const hint = '[class*="BQZwFn"]';
+    if (!parents.length) return hint;
+    const units = Array.from(document.querySelectorAll('[data-content-search-unit-key]'));
+    let shared = null;
+    for (const parent of parents) {
+      const tokens = new Set(Array.from(parent.classList));
+      shared = shared ? new Set([...shared].filter(token => tokens.has(token))) : tokens;
+    }
+    const main = document.querySelector('main') || document.body;
+    const candidates = [...shared].map(token => '.' + esc(token));
+    if (shared.size > 1) candidates.push([...shared].map(token => '.' + esc(token)).join(''));
+    const usable = [];
+    for (const selector of candidates) {
+      let matches;
+      try { matches = Array.from(document.querySelectorAll(selector)); } catch (e) { continue; }
+      if (!matches.length || !parents.every(parent => matches.includes(parent))) continue;
+      if (!matches.every(match => main.contains(match))) continue;
+      if (!units.every(unit => matches.some(match => match.contains(unit)))) continue;
+      usable.push({selector, count: matches.length});
+    }
+    if (usable.length) {
+      usable.sort((left, right) => left.count - right.count);
+      return usable[0].selector;
+    }
+    if (document.querySelector(hint)) return hint;
+    for (const parent of parents) parent.setAttribute('data-ag-block', '1');
+    return '[data-ag-block]';
+  })();
+"""
+
+
+def _with_block_selector(fn: str) -> str:
+    """Define ``blockSel`` at the top of a browser function that locates message blocks."""
+    head, sep, tail = fn.partition("=> {")
+    return head + sep + _BLOCK_SELECTOR_JS + tail
+
+
 _EXPAND_USER_PROMPT_FN = r"""({messageId}) => {
   if (!messageId || /^(fallback-|virtualized-prompt-for-)/.test(messageId)) return false;
   const roots = [];
@@ -37,7 +90,7 @@ _EXPAND_USER_PROMPT_FN = r"""({messageId}) => {
     const standard = node.getAttribute('data-message-id') === messageId
       && node.getAttribute('data-message-author-role') === 'user';
     const ids = [...new Set((node.getAttribute('data-chatgpt-search-message-ids') || '').trim().split(/\s+/))];
-    const block = node.closest('.block-BQZwFn');
+    const block = node.closest(blockSel);
     const fallback = ids.length === 1 && ids[0] === messageId
       && block && block.querySelector('[data-user-message-bubble="true"]');
     if (!standard && !fallback) continue;
@@ -51,6 +104,7 @@ _EXPAND_USER_PROMPT_FN = r"""({messageId}) => {
   controls[0].click();
   return true;
 }"""
+_EXPAND_USER_PROMPT_FN = _with_block_selector(_EXPAND_USER_PROMPT_FN)
 
 class ProjectReadinessError(RuntimeError):
     pass
@@ -359,7 +413,7 @@ _SNAPSHOT_FN = r"""
   // outside the message-id extraction so that the live block can be used as
   // the request-owned observation root during that gap.
   let fallbackBlocks = usingFallbackMessages
-    ? Array.from(document.querySelectorAll('.block-BQZwFn'))
+    ? Array.from(document.querySelectorAll(blockSel))
         .map((block, domIndex) => ({
           block,
           domIndex,
@@ -377,13 +431,13 @@ _SNAPSHOT_FN = r"""
         })
         .map(entry => entry.block)
     : [];
-  // Only an h4.sr-only owned by this exact block (not a nested .block-BQZwFn)
+  // Only an h4.sr-only owned by this exact block (not a nested block)
   // may label it -- otherwise an unlabelled outer wrapper around a labelled
   // inner block would silently adopt the inner block's label, turning one
   // semantic message into two messageEntries.
   const fallbackBlockLabel = block => {
     const heading = Array.from(block.querySelectorAll('h4.sr-only'))
-      .find(h => h.closest('.block-BQZwFn') === block);
+      .find(h => h.closest(blockSel) === block);
     return String(heading?.innerText || '').trim().toLowerCase();
   };
   // The current renderer keeps the semantic role on a content-search unit
@@ -408,7 +462,7 @@ _SNAPSHOT_FN = r"""
     const carriers = block.hasAttribute('data-chatgpt-search-message-ids')
       ? [block, ...block.querySelectorAll('[data-chatgpt-search-message-ids]')]
       : Array.from(block.querySelectorAll('[data-chatgpt-search-message-ids]'));
-    const owned = carriers.filter(carrier => carrier.closest('.block-BQZwFn') === block);
+    const owned = carriers.filter(carrier => carrier.closest(blockSel) === block);
     const ids = new Set();
     for (const carrier of owned) {
       const raw = (carrier.getAttribute('data-chatgpt-search-message-ids') || '').trim();
@@ -496,7 +550,7 @@ _SNAPSHOT_FN = r"""
     : null;
   // The current labelled renderer places the assistant action bar beside the
   // labelled block, inside the encompassing data-turn-key wrapper. Scoping
-  // only to the .block-BQZwFn content misses More actions/Regenerate response
+  // only to the block content misses More actions/Regenerate response
   // and leaves a completed answer looking permanently in-progress.
   const fallbackTurnRoot = block => block
     ? (block.closest('[data-turn-key]') || block.closest('[data-content-search-turn-key]'))
@@ -1030,7 +1084,7 @@ _SNAPSHOT_FN = r"""
       // Document-global alerts have no structural owner. Only claim an owner
       // inside one bounded turn/message wrapper containing exactly one prompt;
       // DOM order alone is not ownership proof.
-      const wrapper = node.closest('[data-turn-key], .agent-turn, .block-BQZwFn, article');
+      const wrapper = node.closest('[data-turn-key], .agent-turn, ' + blockSel + ', article');
       if (!wrapper) return null;
       const owners = progressUserEntries.filter(entry => wrapper.contains(entry.el));
       return owners.length === 1 ? owners[0].messageId : null;
@@ -1639,6 +1693,7 @@ _SNAPSHOT_FN = r"""
   };
 }
 """
+_SNAPSHOT_FN = _with_block_selector(_SNAPSHOT_FN)
 
 # Module-level so browser-fixture tests can evaluate the exact production
 # logic (mirrors _SNAPSHOT_FN above) instead of re-deriving it inline.
@@ -1726,7 +1781,7 @@ _RETRY_CONVERSATION_LOAD_FN = r"""(input = {}) => {
     // match when transcript content could be the source.
     const occurrences = bodyText.split(loadText).length - 1;
     const isTranscriptContainer = node => node.matches(
-      '[data-message-author-role], [data-testid*="conversation-turn"], .block-BQZwFn, article, main'
+      '[data-message-author-role], [data-testid*="conversation-turn"], ' + blockSel + ', article, main'
     );
     const conversationButtons = Array.from(document.body.querySelectorAll('button')).filter(
       candidate => {
@@ -1765,6 +1820,7 @@ _RETRY_CONVERSATION_LOAD_FN = r"""(input = {}) => {
   buttons[0].click();
   return true;
 }"""
+_RETRY_CONVERSATION_LOAD_FN = _with_block_selector(_RETRY_CONVERSATION_LOAD_FN)
 
 class GptAutoCdpBrowserController(CdpBrowserController):
     """ChatGPT-specific selectors, composites, and conversation operations."""

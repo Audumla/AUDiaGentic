@@ -1,0 +1,20 @@
+{
+  "change-class": "code-fix",
+  "event-id": "chg_20261221_234701_planning-tools-no-longer-fail_1085",
+  "files": [
+    "src/audiagentic/components/planning/autorepair.py",
+    "src/audiagentic/components/planning/move.py",
+    "src/audiagentic/components/planning/contracts.py",
+    "src/audiagentic/components/planning/items.py",
+    "src/audiagentic/components/planning/reviews.py",
+    "src/audiagentic/components/planning/item_store.py",
+    "src/audiagentic/components/planning/integrity.py",
+    "src/audiagentic/components/planning/planning_mcp.py",
+    "src/audiagentic/foundation/workflow/transitions.py",
+    "src/audiagentic/foundation/workflow/frontmatter.py"
+  ],
+  "status": "unreleased",
+  "technical-summary": "Planning: deferred state in MCP contracts; listings skip and report invalid records; duplicate item/review IDs are renumbered automatically; new plan_move_item and plan_repair_review_plans tools; prose mentions no longer count as review backlinks; workflow file parse cached, C YAML loader and name-first lookup.",
+  "timestamp-utc": "2026-12-21T23:47:01.063844Z",
+  "user-summary-candidate": "Planning tools no longer fail on stray notes or duplicate IDs, can move items between plans, and are much faster on large planning trees."
+}
