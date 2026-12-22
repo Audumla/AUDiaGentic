@@ -306,3 +306,82 @@ def merge_base(repo: Path, first: str, second: str) -> str:
     """The best common ancestor of two refs or commits."""
     return run_git(repo, "merge-base", first, second).strip()
 
+
+def commit_time(repo: Path, ref: str) -> int | None:
+    """Committer time of ``ref`` as a Unix timestamp; ``None`` when unknown."""
+    try:
+        return int(run_git(repo, "log", "-1", "--format=%ct", ref, "--").strip())
+    except Exception:  # noqa: BLE001 - unknown ref
+        return None
+
+
+def pushed(repo: Path, branch: str, tip: str, remote: str = "origin") -> bool | None:
+    """Whether ``tip`` is contained in the locally known ``<remote>/<branch>`` (no network).
+
+    ``False`` when the remote-tracking ref is missing or lacks the tip; ``None`` when git cannot say.
+    """
+    if resolve_commit(repo, f"refs/remotes/{remote}/{branch}") is None:
+        return False
+    return is_ancestor(repo, tip, f"refs/remotes/{remote}/{branch}")
+
+
+def _base_lines(repo: Path, base: str, path: str) -> set[str] | None:
+    try:
+        text = run_git(repo, "show", f"{base}:{path}")
+    except Exception:  # noqa: BLE001 - absent on base
+        return None
+    return {line.strip() for line in text.splitlines()}
+
+
+def _blob(repo: Path, ref: str, path: str) -> str | None:
+    return resolve_commit(repo, f"{ref}:{path}")
+
+
+def content_on_base(repo: Path, tip: str, base: str) -> tuple[bool | None, list[str]]:
+    """Whether everything ``tip`` changed since it left ``base`` is already on ``base``.
+
+    Squash merges leave a branch tip unreachable from ``base``, so reachability proves
+    nothing. This compares content instead, per path changed between the merge base and
+    the tip: a path is covered when its blob equals base's, when every non-blank line
+    the branch added is present in base's version, when the branch deleted it and base
+    no longer has it, or when base deleted it after the branch left. Binary changes are
+    covered only by an identical blob. Returns ``(covered, uncovered paths)``; ``None``
+    when git cannot say.
+    """
+    try:
+        if is_ancestor(repo, tip, base):
+            return True, []
+        fork = merge_base(repo, tip, base)
+        listing = run_git(repo, "diff", "--name-status", "--no-renames", "-z", fork, tip)
+    except Exception:  # noqa: BLE001 - unknown refs or no common history
+        return None, []
+    fields = [field for field in listing.split("\0") if field]
+    changed = list(zip(fields[0::2], fields[1::2]))
+    uncovered: list[str] = []
+    try:
+        for status, path in changed:
+            base_blob = _blob(repo, base, path)
+            if status.startswith("D"):
+                if base_blob is not None:
+                    uncovered.append(path)
+                continue
+            if base_blob is not None and base_blob == _blob(repo, tip, path):
+                continue
+            if base_blob is None:
+                deleted = run_git(repo, "log", "--format=%H", "--diff-filter=D", f"{fork}..{base}", "--", path)
+                if not deleted.strip():
+                    uncovered.append(path)
+                continue
+            patch = run_git(repo, "diff", "-U0", "--no-renames", "--no-color", fork, tip, "--", path)
+            if "\nBinary files " in patch or patch.startswith("Binary files "):
+                uncovered.append(path)
+                continue
+            lines = _base_lines(repo, base, path) or set()
+            added = (line[1:].strip() for line in patch.splitlines()
+                     if line.startswith("+") and not line.startswith("+++"))
+            if any(line and line not in lines for line in added):
+                uncovered.append(path)
+    except Exception:  # noqa: BLE001 - a read failed part way: unknown, never covered
+        return None, []
+    return not uncovered, uncovered
+
